@@ -357,11 +357,14 @@ THE PAGE:
 Answer "final" only if the page itself gives the final standings (final results, final
 classification, or a decided final) of this tournament. Answer "open" if it does not: a schedule,
 live, provisional or unofficial results, results under appeal, a tie at one of the top {p["places"]}
-places that the page does not break, or nothing about it.
+places that the page does not break, or nothing about it. Whether the standings are final depends
+only on the page, never on the list of registered players: answer "final" even when that list is
+empty or none of them appear in the standings.
 For "final", put in "order" the registered players that appear in the standings, best finisher
 first, at most {p["places"]}, each exactly as written in the list above; skip anyone not in the
-list. Copy into "quote" the page's line of the standings that names the first of them, exactly as
-written (at most {MAX_QUOTE} characters). For "open", "order" is [] and "quote" is "".
+list, so "order" is [] when none of them appear. Copy into "quote" the page's line of the standings
+that names the first of them, exactly as written (at most {MAX_QUOTE} characters), or "" when
+"order" is []. For "open", "order" is [] and "quote" is "".
 Put in "reason" one short sentence saying why.
 
 Respond with ONLY JSON: {{"answer": "final" | "open", "order": ["…"], "quote": "…", "reason": "…"}}"""

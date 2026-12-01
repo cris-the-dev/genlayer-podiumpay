@@ -165,8 +165,10 @@ const now = () => Math.floor(Date.now() / 1000), sleep = (s) => new Promise((r) 
 const a = (x) => x.address, p = PRICE;
 const tid = Number((await read("get_tournaments", [0, 1])).total), eid = Number((await read("get_entries", [-1, 0, 1])).total);
 const flat = async (url) => (await (await fetch(url, { cache: "no-store" })).text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").toLowerCase();
-const t = (i, ok) => settled("get_tournament", [tid + i], ok);
-const reg = (c, label, i, name, who, value = p) => ok(c, label, "register", [tid + i, name], { value, payee: a(who) });
+// The league opens first (its deadline runs during the rest): ids are league tid, rapid tid+1, blitz tid+2.
+const ID = [tid + 1, tid + 2, tid]; // by label: 0 rapid, 1 blitz, 2 league
+const t = (i, ok) => settled("get_tournament", [ID[i]], ok);
+const reg = (c, label, i, name, who, value = p) => ok(c, label, "register", [ID[i], name], { value, payee: a(who) });
 
 check(JSON.stringify(await read("get_sources")).includes(HOST), `${HOST} is the approved host`);
 await fails("only the owner approves hosts", c1, "approve a host as a player", "set_source", ["player.cristhedev.com", "Player"]);
@@ -183,10 +185,10 @@ await reg(c1, "register Ana Torres", 0, "Ana Torres", a1);
 await reg(c2, "register Ben Okafor", 0, "Ben Okafor", a2);
 await reg(c0, "register Carl Weiss", 0, "Carl Weiss", a0);
 await reg(c1, "register Dana Lee", 0, "Dana Lee", a1);
-await fails("the fee must be exact", c2, "register with half the fee", "register", [tid, "Hugo Brandt"], { value: p / 2n, payee: a(a2) });
-await fails("a name is taken once", c2, "register Ana Torres again", "register", [tid, "ana torres"], { value: p, payee: a(a2) });
+await fails("the fee must be exact", c2, "register with half the fee", "register", [ID[0], "Hugo Brandt"], { value: p / 2n, payee: a(a2) });
+await fails("a name is taken once", c2, "register Ana Torres again", "register", [ID[0], "ana torres"], { value: p, payee: a(a2) });
 await reg(c2, "register Jade Kim in tournament 1", 1, "Jade Kim", a2);
-await ok(c2, "read tournament 0 before the results", "check", [tid]);
+await ok(c2, "read tournament 0 before the results", "check", [ID[0]]);
 let x = await t(0, (y) => y.players === 4);
 check(x.status === "OPEN" && x.winners.length === 0, `not yet: ${x.reason}`);
 await fails("no claim before the results or deadline", c2, "claim early", "claim", [eid + 1], { payee: a(a1) });
@@ -194,11 +196,11 @@ await fails("no claim before the results or deadline", c2, "claim early", "claim
 console.log("publishing the final standings…");
 execSync(process.env.SWAP, { stdio: "inherit" });
 check((await flat(RAPID)).includes("final standings"), "the standings are up");
-await ok(c2, "read tournament 0 after the results", "check", [tid]);
+await ok(c2, "read tournament 0 after the results", "check", [ID[0]]);
 x = await t(0, (y) => y.status !== "OPEN");
 check(x.status === "RESOLVED" && x.winners.join() === "Ana Torres,Ben Okafor,Carl Weiss" && x.page_hash === await page(RAPID) && (await flat(RAPID)).includes(x.quote.toLowerCase()),
   `final: ${x.winners.join(", ")} (Grace Moyo, 3rd, never registered), page pinned ${x.page_hash.slice(0, 12)}…, quoted: “${x.quote}”`);
-await fails("a resolved tournament takes no entries", c2, "register after the results", "register", [tid, "Hugo Brandt"], { value: p, payee: a(a2) });
+await fails("a resolved tournament takes no entries", c2, "register after the results", "register", [ID[0], "Hugo Brandt"], { value: p, payee: a(a2) });
 await fails("no prize outside the places", c2, "claim for Dana Lee (5th)", "claim", [eid + 4], { payee: a(a1) });
 const w1 = await ok(c2, "pay Ana Torres (1st)", "claim", [eid + 1], { payee: a(a1) });
 const w2 = await ok(c0, "pay Ben Okafor (2nd)", "claim", [eid + 2], { payee: a(a2) });
@@ -214,7 +216,7 @@ const w4 = await ok(c0, "pay Jade Kim the whole blitz pool", "claim", [eid + 5],
 
 const left = due - now() + 60;
 if (left > 0) { console.log(`waiting ${Math.ceil(left / 60)} min for tournament 2's deadline…`); await sleep(left); }
-await fails("no entries after the start", c2, "register in tournament 2 after the start", "register", [tid + 2, "Jade Kim"], { value: p, payee: a(a2) });
+await fails("no entries after the start", c2, "register in tournament 2 after the start", "register", [ID[2], "Jade Kim"], { value: p, payee: a(a2) });
 const r1 = await ok(c0, "claim in tournament 2 after the deadline (last reading)", "claim", [eid], { payee: a(a1) });
 check((await t(2, (y) => y.status !== "OPEN")).status === "VOID", "no final standings by the deadline: VOID");
 
@@ -226,4 +228,4 @@ for (const [i, [kind, amount, to]] of pays.entries()) {
 }
 for (const [i, tx] of txs.entries()) await settle(pid + i, tx, fromBlock, i === 0);
 check(BigInt((await read("get_accounting")).unaccounted) === stray, `balance matches what the contract expects to hold (+${stray} from unexecuted or reverted txs)`);
-console.log("contract", address, "tournaments", tid, tid + 1, tid + 2);
+console.log("contract", address, "tournaments (rapid, blitz, league)", ...ID);
