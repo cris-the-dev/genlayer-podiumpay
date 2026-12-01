@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PodiumPay: tournament prize pools paid from the official results page</title>
+<meta name="description" content="A tournament prize pool on GenLayer. Players pay the entry fee; validators read the organizer's official results page, agree on the final standings and quote the winner's line, and the pool is paid by the split.">
+<meta name="theme-color" content="#13161B">
+<link rel="stylesheet" href="app.css"><link rel="icon" href="logo.svg" type="image/svg+xml">
+<style>
+.hero h1,.big,.dhead h2,.brand{text-transform:uppercase;letter-spacing:.01em;font-weight:800}
+.notice{margin-top:14px;padding:12px 16px;border:1px dashed var(--rule);font-size:15px;background:var(--sheet)}
+.notice b{font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;display:block;margin-bottom:4px}
+.quoted{margin:14px 0 0;padding:12px 16px;border-left:4px solid var(--blood);background:var(--sheet);font-style:italic}
+.quoted small{display:block;font:11px var(--mono);font-style:normal;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin-bottom:4px}
+.more{margin-top:12px}
+.podium{display:grid;grid-template-columns:repeat(3,1fr);align-items:end;gap:6px;margin-top:16px;max-width:30rem}
+.podium div{text-align:center;padding:10px 6px;border-top:4px solid;background:var(--sheet);font:600 14px var(--text)}
+.podium div small{display:block;font:11px var(--mono);color:var(--mut)}
+.podium .p1{order:2;min-height:110px;border-color:var(--blood)}.podium .p2{order:1;min-height:80px;border-color:#C9CED6}.podium .p3{order:3;min-height:60px;border-color:var(--brass)}
+.place{font:800 20px var(--serif);color:var(--blood)}
+</style>
+</head><body>
+<header class="nav" id="nav"><div class="w">
+  <a class="brand" href="#top"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="logo.svg#m"/></svg><span>Podium<em>Pay</em></span></a>
+  <nav><a href="#how">How it works</a><a href="#who">Who it's for</a><a href="#app">Tournaments</a><a href="#faq">FAQ</a><a href="https://github.com/cris-the-dev/genlayer-podiumpay#readme">Docs</a></nav>
+  <button id="connect" type="button">Connect wallet</button>
+</div></header>
+
+<main id="top">
+<section class="hero"><div class="w">
+  <div>
+    <span class="live">Live on GenLayer Testnet Bradbury</span>
+    <h1>Play the event. <em>The results page pays.</em></h1>
+    <p class="lede">The organizer names the page that will publish the final standings: a club's results table, a league's crosstable, a federation report. Players pay the entry fee into the pool. GenLayer validators read the standings, agree on who finished where and quote the winner's line, and the pool is paid by the announced split. Nobody holds the prize money.</p>
+    <div class="cta"><a class="btn" href="#app">See tournaments</a><a class="btn ghost" href="#post">Open a tournament</a></div>
+  </div>
+  <article class="proof" aria-label="Example: one tournament paid">
+    <header><span>Tournament #0 · chessclub.example</span><span>50 / 30 / 20</span></header>
+    <div class="att ok"><b>Registered</b><code>4 players</code><p>Entry fee 0.0001 GEN each, pool 0.0004 GEN.</p></div>
+    <div class="att ok"><b>Resolved</b><code>final</code><p>“1 Ana Torres 6/7”</p></div>
+    <div class="att ok"><b>Paid</b><code>by split</code><p>1st 50%, 2nd 30%, 3rd 20%. Unregistered finishers are skipped.</p></div>
+    <footer><span class="stampmini">Paid</span><a href="#app">Open on-chain →</a></footer>
+  </article>
+</div></section>
+
+<div class="w"><div class="stats" id="stats">
+  <div class="stat"><b>–</b><span>Tournaments</span></div><div class="stat"><b>–</b><span>Resolved</span></div>
+  <div class="stat"><b>–</b><span>Entry fees (GEN)</span></div><div class="stat"><b>–</b><span>Prizes paid (GEN)</span></div>
+</div></div>
+
+<section class="sec" id="how"><div class="w">
+  <p class="label">How it works</p>
+  <h2 class="big">The standings are the payout.</h2>
+  <ol class="how wide">
+    <li><span>1</span><div><b>Open</b><p>The organizer names the tournament, its official results page on an approved host, the entry fee, the prize split (e.g. 50,30,20), when registration closes and a deadline. Validators read the page now: it must not have final standings yet.</p></div></li>
+    <li><span>2</span><div><b>Register</b><p>Players register under the name the results page will print and pay exactly the fee. Each registration reads the page first: if the standings are already out, the fee comes straight back.</p></div></li>
+    <li><span>3</span><div><b>Resolve</b><p>Anyone asks validators to read the page. Once it shows the final standings they agree on the best-placed registered players, pin the page's hash and quote the winner's line.</p></div></li>
+    <li><span>4</span><div><b>Claim</b><p>Each placed player is paid their share. Fewer finishers than places: the split is scaled over those who finished. No final standings by the deadline, or no registered finisher: every fee goes back.</p></div></li>
+  </ol>
+</div></section>
+
+<section class="sec" id="who"><div class="w">
+  <p class="label">Who it's for</p>
+  <div class="two">
+    <div class="sheet"><h3 class="h">For players</h3><ul>
+      <li>The split and the page that decides are fixed before you pay.</li>
+      <li>The winner's line is quoted and the page hash is on-chain.</li>
+      <li>No standings in time: your fee comes back.</li>
+    </ul></div>
+    <div class="sheet"><h3 class="h">For organizers</h3><ul>
+      <li>Chess, esports, running, bridge: any event with an official results page.</li>
+      <li>No escrow account, no manual payouts, no disputes about who placed where.</li>
+      <li>Anyone can trigger resolution and pay the winners.</li>
+    </ul></div>
+  </div>
+  <div class="disc">
+    <div class="notice"><b>Pages no player writes</b>The page must be on a host the contract's owner approved as official. A page a player controls is refused.</div>
+    <div class="notice"><b>Names are first-come</b>A name can be registered once per tournament. Register early under the exact name the organizer will print.</div>
+    <div class="notice"><b>Honest limits</b>Validators read what the page says. An unbroken tie reads as not final; if the page is gone for good, fees stay locked until it can be read.</div>
+  </div>
+</div></section>
+
+<section class="sec" id="app"><div class="w">
+  <p class="label">Tournaments</p>
+  <h2 class="big">Every tournament, read live from the contract.</h2>
+  <p id="status" class="status" hidden></p>
+  <div class="list" id="tournaments"><p class="empty">Reading the contract…</p></div>
+  <section id="detail" hidden></section>
+  <div id="post" class="postbox">
+    <details>
+      <summary>Open a tournament</summary>
+      <form id="create">
+        <label>Tournament name<input name="name" minlength="5" maxlength="120" required placeholder="Millbrook Chess Club Winter Rapid 2030"></label>
+        <label>The page that will publish the final standings<input name="url" type="url" pattern="https://.{3,300}" required placeholder="https://chessclub.example/rapid/2030-winter"></label>
+        <p class="hint">On an approved official host: <span id="sources">…</span>. Validators read it now: it must not have final standings yet.</p>
+        <div class="row">
+          <label>Entry fee (GEN)<input name="fee" inputmode="decimal" required value="0.001"></label>
+          <label>Prize split (%, best first)<input name="split" pattern="\d{1,3}(,\d{1,3}){0,9}" required value="50,30,20"></label>
+        </div>
+        <div class="row">
+          <label>Registration closes (your local time)<input name="starts" type="datetime-local" required></label>
+          <label>Results deadline<input name="resolve" type="datetime-local" required></label>
+        </div>
+        <button type="submit">Read the page and open</button>
+      </form>
+    </details>
+  </div>
+</div></section>
+
+<section class="sec" id="faq"><div class="w">
+  <p class="label">FAQ</p>
+  <div class="faq">
+    <details><summary>Who decides the standings?</summary><p>The named results page, read by GenLayer validators. Each one fetches it and lists the registered players in finishing order; a result counts only when they agree on the order and the page's hash, and find the winner's line in their own copy.</p></details>
+    <details><summary>What if someone who finished on the podium never registered?</summary><p>They are skipped. Prizes go to the best-placed registered players, in page order.</p></details>
+    <details><summary>Can someone register after the results are out?</summary><p>No. Every registration reads the page first; if the final standings are up, the tournament resolves and that fee goes straight back.</p></details>
+    <details><summary>What if the page never shows final standings?</summary><p>After the deadline, the first claim reads the page one last time. Still nothing final: the tournament is void and every fee goes back. If the page cannot be read at all, nothing moves until it can.</p></details>
+  </div>
+</div></section>
+
+<section class="sec"><div class="w"><div class="closing">
+  <div><h2 class="big">Prize money that pays itself.</h2><p>Name the results page, collect the entries, and let consensus read the podium.</p></div>
+  <a class="btn" href="#post">Open a tournament</a>
+</div></div></section>
+</main>
+
+<script type="module">
+import { contract, wireWallet, send, status, gen, toWei, esc, short, $, EXPLORER, payingTx, finalizeTx } from "./gl.js";
+const ADDR = "0x0000000000000000000000000000000000000000";
+const db = contract(ADDR);
+const B = BigInt;
+let me = null, items = [], view = { id: null, entries: [], payouts: [], pnext: 0 };
+const when = (ts) => ts ? new Date(ts * 1000).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC" : "–";
+const addr = (a) => `<a class="mono" href="${EXPLORER}/address/${esc(a)}">${esc(short(a))}</a>${me && a.toLowerCase() === me.toLowerCase() ? " (you)" : ""}`;
+const cls = { OPEN: "", RESOLVED: "ok", VOID: "bad" };
+
+async function load(openId) {
+  try {
+    const all = [];
+    for (let s = 0; s !== null; ) { const r = await db.read("get_tournaments", [s, 50]); all.push(...r.items); s = r.next; }
+    items = all.reverse();
+    const sum = (f) => gen(items.reduce((t, m) => t + B(f(m)), 0n));
+    $("#stats").innerHTML = [[items.length, "Tournaments"], [items.filter((t) => t.status === "RESOLVED").length, "Resolved"], [sum((t) => t.pool), "Entry fees (GEN)"], [sum((t) => t.paid), "Prizes paid (GEN)"]]
+      .map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+    $("#tournaments").innerHTML = items.length ? items.map((t) => `<a class="item" href="#tournament-${t.id}" data-id="${t.id}">
+      <div><b>${esc(t.name)}</b><small>#${t.id} · ${t.status === "RESOLVED" ? "won by " + esc(t.winners[0]) : t.status.toLowerCase()} · ${t.players} players · ${gen(t.pool)} GEN</small></div></a>`).join("")
+      : `<p class="empty">No tournaments yet.</p>`;
+    const h = location.hash.match(/^#tournament-(\d+)$/), id = openId ?? (h ? Number(h[1]) : null);
+    if (items.length) await open(Number.isInteger(id) && items.some((t) => t.id === id) ? id : items[0].id);
+  } catch (e) {
+    $("#tournaments").innerHTML = `<p class="empty">Could not read the contract: ${esc(e.message)}</p>`;
+  }
+}
+async function morePayouts() { const r = await db.read("get_payouts", [view.pnext, 20, true]); view.payouts.push(...r.items); view.pnext = r.next; }
+async function open(id) {
+  view = { id, entries: [], payouts: [], pnext: 0 };
+  for (let s = 0; s !== null; ) { const r = await db.read("get_entries", [id, s, 50]); view.entries.push(...r.items); s = r.next; }
+  await morePayouts();
+  await show();
+}
+
+function actions(t, recov, now) {
+  if (!me) return `<p class="connect-hint">Connect a wallet to register, read the page or claim.</p>`;
+  const out = [], row = (hint, btn) => `<p class="hint">${hint}</p><div>${btn}</div>`;
+  if (t.status === "OPEN" && now < t.starts_at)
+    out.push(`<form data-form="register" style="display:grid;gap:8px"><p class="hint">Registration closes ${when(t.starts_at)}. Entry fee ${gen(t.fee)} GEN. Use the exact name the results page will print. Validators read the page first: if the standings are already out, your fee comes back.</p>
+      <div class="row"><label>Your name on the results page<input name="name" pattern="[A-Za-z0-9][A-Za-z0-9 ._'\\-]{1,39}" required placeholder="Ana Torres"></label><div style="align-self:end"><button>Register and pay ${gen(t.fee)} GEN</button></div></div></form>`);
+  if (t.status === "OPEN" && now < t.resolve_by) out.push(`<form data-form="check" class="row" style="align-items:end">${row("Ask validators to read the results page now. It resolves the tournament only if the page shows the final standings.", `<button class="ghost">Read the page</button>`)}</form>`);
+  if (B(recov) > 0n) out.push(`<form data-form="recover" class="row" style="align-items:end"><label>Recover ${gen(recov)} GEN from a failed transfer, to<input name="to" pattern="0x[0-9a-fA-F]{40}" value="${esc(me)}" required></label><div><button>Recover</button></div></form>`);
+  return out.length ? `<div style="display:grid;gap:16px;margin-top:20px">${out.join("")}</div>` : "";
+}
+
+// What an entry can be paid now: "prize", "refund", "last" (read once more after the deadline) or "".
+const claimable = (t, e, now) => e.status !== "HELD" ? "" : t.status === "VOID" ? "refund" : t.status === "RESOLVED" ? (B(e.prize) > 0n ? "prize" : "") : now >= t.resolve_by ? "last" : "";
+
+function entries(t, now) {
+  if (!t.players) return `<p class="hint">No players yet.</p>`;
+  const label = { prize: "Pay prize", refund: "Refund", last: "Read once more, then pay" };
+  const rows = [...view.entries].sort((a, b) => (a.place || 99) - (b.place || 99));
+  return `<div class="tbl"><table><tbody>${rows.map((e) => { const c = claimable(t, e, now);
+    return `<tr><td class="place">${e.place ? e.place : "–"}</td><td>${esc(e.name)} · ${addr(e.player)}${B(e.prize) > 0n ? ` · prize ${gen(e.prize)} GEN` : ""}</td><td class="r">${e.status === "PAID" ? `paid ${gen(e.payout)} GEN` : me && c ? `<button class="ghost" data-act="claim" data-arg="${e.id}">${label[c]}</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
+}
+
+function ruling(t) {
+  if (t.status === "OPEN") return t.reason ? `<div class="notice"><b>Last reading: not final yet</b>${esc(t.reason)}</div>` : "";
+  if (!t.winners.length) return `<div class="notice"><b>Void</b>${t.page_hash ? "No registered player finished in the standings" : "No final standings on the page by the deadline"}: every fee goes back.</div>`;
+  const pod = t.winners.slice(0, 3).map((w, i) => `<div class="p${i + 1}">${esc(w)}<small>${["1st", "2nd", "3rd"][i]}</small></div>`).join("");
+  return `<div class="podium">${pod}</div><div class="quoted"><small>Consensus: final standings · page <span class="mono">${esc(t.page_hash.slice(0, 12))}…</span></small>“${esc(t.quote)}”</div>`;
+}
+
+async function show() {
+  const t = items.find((x) => x.id === view.id);
+  const recov = me ? await db.read("get_recoverable", [me]) : 0;
+  const el = $("#detail"), now = Math.floor(Date.now() / 1000);
+  el.hidden = false;
+  el.innerHTML = `<div class="dhead"><div><small>Tournament #${t.id} · opened ${when(t.at)} by ${addr(t.organizer)}</small><h2>${esc(t.name)} <span class="tag ${cls[t.status]}">${t.status.toLowerCase()}</span></h2>
+    <p>Standings from <a href="${esc(t.url)}" rel="noopener nofollow">this page ↗</a> on ${esc(t.source_name || t.source)}</p></div></div>
+    <div class="mini">
+      <div><span>Pool</span><b>${gen(t.pool)} GEN · ${t.players}</b></div>
+      <div><span>Split</span><b>${esc(t.split.replaceAll(",", " / "))}</b></div>
+      <div><span>Registration closes</span><b>${when(t.starts_at)}</b></div>
+      <div><span>Results deadline</span><b>${when(t.resolve_by)}</b></div>
+    </div>
+    ${ruling(t)}
+    <h3>Players</h3>
+    <p class="hint">Anyone can pay an entry what it is owed; the money always goes to the player.</p>
+    ${entries(t, now)}
+    <h3>Unsettled transfers</h3>
+    <p class="hint">A payment is marked delivered or failed from its own transfer result, once the paying transaction is finalized. Anyone can settle.</p>
+    ${view.payouts.length ? `<div class="tbl"><table><tbody>${view.payouts.map((p) => `<tr><td class="num mut">#${p.id}</td><td>${esc(p.kind)}, ${gen(p.amount)} GEN to ${addr(p.to)}</td><td class="r">${me ? `<button class="ghost" data-act="settle_payout" data-arg="${p.id}">Settle</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="hint">None${view.pnext !== null ? " in the range read so far" : ""}.</p>`}
+    ${view.pnext !== null ? `<button class="ghost more" data-act="more-payouts">More transfers</button>` : ""}
+    ${actions(t, recov, now)}`;
+  document.querySelectorAll("#tournaments .item").forEach((x) => x.toggleAttribute("aria-current", Number(x.dataset.id) === t.id));
+}
+
+async function settle(pid) {
+  const p = await db.read("get_payout", [pid]);
+  let tx = payingTx(ADDR, p.sender, p.at);
+  if (!tx) tx = prompt(`Payout #${pid} was created by a transaction from ${p.sender} at ${when(p.at)}. Paste that GenLayer transaction hash (0x…):`)?.trim();
+  if (!tx) return;
+  status(`Settle payout #${pid}: looking up the finalization of ${short(tx)}…`);
+  const fin = await finalizeTx(tx).catch(() => null);
+  if (!fin) return status(`Settle payout #${pid}: the paying transaction is not finalized yet (or not found). Try again later.`, true);
+  if (await send(db, `Settle payout #${pid}`, "settle_payout", [pid, tx, fin], 0n, async () => (await db.read("get_payout", [pid])).status !== "SENT")) load(view.id);
+}
+
+addEventListener("scroll", () => $("#nav").classList.toggle("scrolled", scrollY > 8), { passive: true });
+document.querySelectorAll('a[href="#post"]').forEach((a) => a.addEventListener("click", () => { $("#post details").open = true; }));
+$("#tournaments").addEventListener("click", (ev) => { const t = ev.target.closest(".item[data-id]"); if (t) { ev.preventDefault(); history.replaceState(null, "", `#tournament-${t.dataset.id}`); open(Number(t.dataset.id)); $("#detail").scrollIntoView({ behavior: "smooth" }); } });
+$("#detail").addEventListener("click", async (ev) => {
+  const fn = ev.target.dataset?.act;
+  if (fn === "more-payouts") { await morePayouts(); return show(); }
+  if (fn === "settle_payout") return settle(Number(ev.target.dataset.arg));
+  if (fn === "claim") {
+    const e = view.entries.find((x) => x.id === Number(ev.target.dataset.arg));
+    if (await send(db, `Claim entry #${e.id}`, "claim", [e.id], 0n, async () => (await db.read("get_entry", [e.id])).status === "PAID", e.player)) load(view.id);
+  }
+});
+$("#detail").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target, fn = f.dataset.form, id = view.id, t = items.find((x) => x.id === id);
+  try {
+    if (fn === "register") {
+      // payee: the fee comes straight back if the standings are already out (see gl.js).
+      if (await send(db, "Register", "register", [id, f.name.value.trim()], B(t.fee), async () => { const x = await db.read("get_tournament", [id]); return x.status !== "OPEN" || x.players > t.players; }, me)) load(id);
+    } else if (fn === "check") {
+      if (await send(db, "Read the page", "check", [id], 0n, async () => true)) load(id);
+    } else if (await send(db, "recover", "recover", [f.to.value], 0n, async () => B(await db.read("get_recoverable", [me])) === 0n, f.to.value)) load(id);
+  } catch (err) { status(err.message, true); }
+});
+$("#create").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = ev.target, n = items.length, ts = (x) => Math.floor(new Date(x.value).getTime() / 1000);
+  try {
+    const args = [f.name.value.trim(), f.url.value.trim(), toWei(f.fee.value), f.split.value.trim(), ts(f.starts), ts(f.resolve)];
+    if (await send(db, "Open tournament", "open_tournament", args, 0n, async () => (await db.read("get_tournaments", [0, 1])).total === n + 1)) { f.reset(); load(n); }
+  } catch (err) { status(err.message, true); }
+});
+wireWallet((a) => { me = a; if (view.id !== null) show(); });
+db.read("get_sources", []).then((s) => { document.getElementById("sources").textContent = Object.entries(s).map(([h, n]) => `${n} (${h})`).join(", ") || "none yet"; }).catch(() => {});
+load();
+</script>
+<footer><div class="w">
+  <a class="brand" href="#top"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="logo.svg#m"/></svg><span>Podium<em>Pay</em></span></a>
+  <nav><a href="https://github.com/cris-the-dev/genlayer-podiumpay#readme">Docs</a><a href="https://github.com/cris-the-dev/genlayer-podiumpay">GitHub</a><a href="https://explorer-bradbury.genlayer.com/address/0x0000000000000000000000000000000000000000">Contract</a><a href="https://genlayer.com">Built on GenLayer</a></nav>
+</div></footer>
+</body></html>
