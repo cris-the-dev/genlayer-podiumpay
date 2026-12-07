@@ -1,19 +1,18 @@
-// End-to-end on Testnet Bradbury (Phase 3), on the packed code that is deployed:
+// End-to-end of v2 on Testnet Bradbury (Phase 3), on the packed code that is deployed:
 //
 //   python deploy/shrink.py contracts/podium_pay.py build/podium_pay.py --pack
 //   npm i genlayer-js@2.1.0
 //   GL_PK0=0x... GL_PK1=0x... GL_PK2=0x... SWAP="ssh ..." node tests/integration/bradbury.mjs build/podium_pay.py [contract]
 //
 // GL_PK0 deploys with one approved host, the one serving evidence/ (EVIDENCE). `SWAP` is a shell
-// command that publishes the final standings over the announcements at rapid-2026-12.html and
-// blitz-2026-12.html (the tournaments "are played" mid-run). Tournament 0 (rapid, 50/30/20): four
-// players; a reading before the results says not yet, one after names the three best registered
-// finishers (skipping an unregistered one) with the winner's line quoted; prizes follow the split and
-// the fourth player is refused. Tournament 1 (blitz): one player; after the results a late registration
-// resolves it, its fee goes straight back, and the only registered finisher (2nd on the page) takes
-// the whole pool. Tournament 2 (league, short deadline) passes its deadline unanswered: VOID, refund.
-// A page that already has final standings, unapproved hosts, a wrong fee, a taken name and
-// registration after closing are refused. Every payout settles.
+// command that publishes v2/rapid-2027-01-final.html over v2/rapid-2027-01.html (the tournament "is
+// played" mid-run). Rapid (50/30/20): four players register, one withdraws before the start and gets
+// the fee back, a sponsor adds 6x the fee; the final standings tie 2nd and 3rd, so Ana Torres takes
+// 50% of the pool and Ben Okafor and Carl Weiss share the 2nd and 3rd prizes equally. League (short
+// deadline): a sponsor and one player, no standings by the deadline: VOID, the fee and the
+// sponsorship go back. Withdrawal by another address or after the results, an empty sponsorship,
+// a sponsorship after the start and giving a sponsorship back from a live tournament are refused.
+// Every payout settles DELIVERED.
 import { execSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -23,8 +22,8 @@ import { testnetBradbury } from "genlayer-js/chains";
 const PRICE = 10n ** 14n;
 const EVIDENCE = process.env.EVIDENCE ?? "https://podiumpay.cristhedev.com/evidence/";
 const HOST = new URL(EVIDENCE).host, ARGS = [new Map([[HOST, "Millbrook Chess Club and County Chess League (evidence pages)"]])];
-const RAPID = EVIDENCE + "rapid-2026-12.html", BLITZ = EVIDENCE + "blitz-2026-12.html", NOV = EVIDENCE + "rapid-2026-11.html", LEAGUE = EVIDENCE + "winter-league-2027.html";
-const N0 = "Millbrook Chess Club December Rapid 2026", N1 = "Millbrook Chess Club December Blitz 2026", N2 = "County Chess League Winter Individual Championship 2027";
+const RAPID = EVIDENCE + "v2/rapid-2027-01.html", LEAGUE = EVIDENCE + "v2/spring-league-2027.html";
+const NR = "Millbrook Chess Club January Rapid 2027", NL = "County Chess League Spring Individual Championship 2027";
 const CONSENSUS_MAIN = testnetBradbury.consensusMainContract.address.toLowerCase();
 const T_FINALIZED = "0x24196ec40f90671b7144e716978686b4f3c7d6b00b23da3971ef2b52af27d87f";
 const PAYOUT_GAS = 100000n, PAYOUT_GAS_PRICE = 1000000000n;
@@ -49,7 +48,7 @@ const fees = async (c, payee) => {
   let e;
   for (let i = 0; !e; i++) {
     try { e = await c.estimateTransactionFees(payee ? { messageAllocations } : {}); }
-    catch (err) { if (i >= 5 || !/fetch failed|ECONNRESET|timed out|timeout|socket|unknown RPC|base fee/i.test(String(err?.details ?? err?.message) + String(err?.cause?.cause ?? ""))) throw err; await new Promise((r) => setTimeout(r, 10000)); }
+    catch (err) { if (i >= 5 || !/fetch failed|ECONNRESET|timed out|timeout|socket|unknown RPC|base fee|insufficient funds|fee inputs/i.test(String(err?.details ?? err?.message) + String(err?.cause?.cause ?? ""))) throw err; await new Promise((r) => setTimeout(r, 10000)); }
   }
   return { distribution: e.distribution, feeValue: e.feeValue, ...(payee && { messageAllocations: e.messageAllocations }) };
 };
@@ -163,69 +162,59 @@ stray = BigInt((await read("get_accounting")).unaccounted);
 const pid = Number((await read("get_accounting")).payout_count), low = (x) => x?.toLowerCase();
 const now = () => Math.floor(Date.now() / 1000), sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 const a = (x) => x.address, p = PRICE;
-const tid = Number((await read("get_tournaments", [0, 1])).total), eid = Number((await read("get_entries", [-1, 0, 1])).total);
+const L = Number((await read("get_tournaments", [0, 1])).total), R = L + 1, eid = Number((await read("get_entries", [-1, 0, 1])).total);
 const flat = async (url) => (await (await fetch(url, { cache: "no-store" })).text()).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").toLowerCase();
-// The league opens first (its deadline runs during the rest): ids are league tid, rapid tid+1, blitz tid+2.
-const ID = [tid + 1, tid + 2, tid]; // by label: 0 rapid, 1 blitz, 2 league
-const t = (i, ok) => settled("get_tournament", [ID[i]], ok);
-const reg = (c, label, i, name, who, value = p) => ok(c, label, "register", [ID[i], name], { value, payee: a(who) });
+const t = (id, ok) => settled("get_tournament", [id], ok);
+const reg = (c, label, id, name, who) => ok(c, label, "register", [id, name], { value: p, payee: a(who) });
 
-check(JSON.stringify(await read("get_sources")).includes(HOST), `${HOST} is the approved host`);
-await fails("only the owner approves hosts", c1, "approve a host as a player", "set_source", ["player.cristhedev.com", "Player"]);
-await fails("a player-controlled page is refused", c1, "open on an unapproved host", "open_tournament", [N0, RAPID.replace(HOST, "player.cristhedev.com"), p, "50,30,20", now() + 3600, now() + 7200]);
-await fails("a page with final standings is refused", c1, "open on the November results", "open_tournament", ["Millbrook Chess Club November Rapid 2026", NOV, p, "100", now() + 3600, now() + 7200]);
-const due = now() + 75 * 60;
-await ok(c0, "open tournament 2 (league, short deadline)", "open_tournament", [N2, LEAGUE, p, "100", now() + 60 * 60, due]);
-await reg(c1, "register Ivan Petrov in tournament 2", 2, "Ivan Petrov", a1);
-await ok(c0, "open tournament 0 (rapid, 50/30/20)", "open_tournament", [N0, RAPID, p, "50,30,20", now() + 86400, now() + 2 * 86400]);
-await ok(c0, "open tournament 1 (blitz, 60/40)", "open_tournament", [N1, BLITZ, p, "60,40", now() + 86400, now() + 2 * 86400]);
-check((await t(1, (x) => !!x?.name)).status === "OPEN", "3 tournaments OPEN");
-
-await reg(c1, "register Ana Torres", 0, "Ana Torres", a1);
-await reg(c2, "register Ben Okafor", 0, "Ben Okafor", a2);
-await reg(c0, "register Carl Weiss", 0, "Carl Weiss", a0);
-await reg(c1, "register Dana Lee", 0, "Dana Lee", a1);
-await fails("the fee must be exact", c2, "register with half the fee", "register", [ID[0], "Hugo Brandt"], { value: p / 2n, payee: a(a2) });
-await fails("a name is taken once", c2, "register Ana Torres again", "register", [ID[0], "ana torres"], { value: p, payee: a(a2) });
-await reg(c2, "register Jade Kim in tournament 1", 1, "Jade Kim", a2);
-await ok(c2, "read tournament 0 before the results", "check", [ID[0]]);
-let x = await t(0, (y) => y.players === 4);
-check(x.status === "OPEN" && x.winners.length === 0, `not yet: ${x.reason}`);
-await fails("no claim before the results or deadline", c2, "claim early", "claim", [eid + 1], { payee: a(a1) });
+// The league opens first: its start and deadline run out during the rest.
+const start = now() + 20 * 60, due = start + 5 * 60;
+await ok(c0, `open league #${L} (short deadline)`, "open_tournament", [NL, LEAGUE, p, "100", start, due]);
+await ok(c2, "sponsor the league with 3x the fee", "sponsor", [L], { value: 3n * p });
+await reg(c1, "register Ivan Petrov in the league", L, "Ivan Petrov", a1);
+await ok(c0, `open rapid #${R} (50/30/20)`, "open_tournament", [NR, RAPID, p, "50,30,20", now() + 86400, now() + 2 * 86400]);
+await reg(c1, "register Ana Torres", R, "Ana Torres", a1);
+await reg(c2, "register Ben Okafor", R, "Ben Okafor", a2);
+await reg(c0, "register Carl Weiss", R, "Carl Weiss", a0);
+await reg(c1, "register Dana Lee", R, "Dana Lee", a1);
+await fails("only the player withdraws", c2, "withdraw Dana Lee from another address", "withdraw", [eid + 4], { payee: a(a1) });
+const wd = await ok(c1, "Dana Lee withdraws before the start", "withdraw", [eid + 4], { payee: a(a1) });
+check((await settled("get_entry", [eid + 4], (e) => e.status !== "HELD")).status === "WITHDRAWN", "Dana Lee WITHDRAWN, fee back");
+await ok(c0, "sponsor the rapid with 6x the fee", "sponsor", [R], { value: 6n * p });
+await fails("a sponsorship needs value", c2, "sponsor with nothing", "sponsor", [R]);
+await fails("a live tournament keeps its sponsorships", c2, "give the league sponsorship back early", "reclaim", [0], { payee: a(a2) });
+let x = await t(R, (y) => BigInt(y.sponsored) > 0n);
+check(x.players === 3 && BigInt(x.pool) === 9n * p, `rapid pool ${x.pool}: 3 fees + 6x sponsored`);
 
 console.log("publishing the final standings…");
 execSync(process.env.SWAP, { stdio: "inherit" });
 check((await flat(RAPID)).includes("final standings"), "the standings are up");
-await ok(c2, "read tournament 0 after the results", "check", [ID[0]]);
-x = await t(0, (y) => y.status !== "OPEN");
-check(x.status === "RESOLVED" && x.winners.join() === "Ana Torres,Ben Okafor,Carl Weiss" && x.page_hash === await page(RAPID) && (await flat(RAPID)).includes(x.quote.toLowerCase()),
-  `final: ${x.winners.join(", ")} (Grace Moyo, 3rd, never registered), page pinned ${x.page_hash.slice(0, 12)}…, quoted: “${x.quote}”`);
-await fails("a resolved tournament takes no entries", c2, "register after the results", "register", [ID[0], "Hugo Brandt"], { value: p, payee: a(a2) });
-await fails("no prize outside the places", c2, "claim for Dana Lee (5th)", "claim", [eid + 4], { payee: a(a1) });
-const w1 = await ok(c2, "pay Ana Torres (1st)", "claim", [eid + 1], { payee: a(a1) });
-const w2 = await ok(c0, "pay Ben Okafor (2nd)", "claim", [eid + 2], { payee: a(a2) });
-const w3 = await ok(c2, "pay Carl Weiss (3rd, last place filled)", "claim", [eid + 3], { payee: a(a0) });
-x = await t(0, (y) => y.claimed_n === 3);
-check(BigInt(x.paid) === 4n * p, "the whole 4x pool paid 50/30/20");
-await fails("a prize is paid once", c2, "pay Ana Torres again", "claim", [eid + 1], { payee: a(a1) });
-
-const late = await reg(c1, "a late entry in tournament 1 resolves it", 1, "Kofi Mensah", a1);
-x = await t(1, (y) => y.status !== "OPEN");
-check(x.status === "RESOLVED" && x.winners.join() === "Jade Kim", `final: only Jade Kim (2nd on the page) is registered; quoted: “${x.quote}”`);
-const w4 = await ok(c0, "pay Jade Kim the whole blitz pool", "claim", [eid + 5], { payee: a(a2) });
+await ok(c2, "read the rapid after the results", "check", [R]);
+x = await t(R, (y) => y.status !== "OPEN");
+const W = JSON.stringify(x.winners);
+check(x.status === "RESOLVED" && W === JSON.stringify([["Ana Torres"], ["Ben Okafor", "Carl Weiss"]]) && x.page_hash === await page(RAPID) && (await flat(RAPID)).includes(x.quote.toLowerCase()),
+  `final: ${W} (2nd= tie), page pinned ${x.page_hash.slice(0, 12)}…, quoted: “${x.quote}”`);
+await fails("no withdrawal once resolved", c1, "Ana Torres withdraws after the results", "withdraw", [eid + 1], { payee: a(a1) });
+const w1 = await ok(c2, "pay Ana Torres (1st, 50%)", "claim", [eid + 1], { payee: a(a1) });
+const w2 = await ok(c0, "pay Ben Okafor (2nd=, half of 2nd+3rd)", "claim", [eid + 2], { payee: a(a2) });
+const w3 = await ok(c2, "pay Carl Weiss (2nd=, half of 2nd+3rd)", "claim", [eid + 3], { payee: a(a0) });
+x = await t(R, (y) => y.claimed_n === 3);
+check(BigInt(x.paid) === 9n * p, "the whole pool paid: 4.5x / 2.25x / 2.25x");
 
 const left = due - now() + 60;
-if (left > 0) { console.log(`waiting ${Math.ceil(left / 60)} min for tournament 2's deadline…`); await sleep(left); }
-await fails("no entries after the start", c2, "register in tournament 2 after the start", "register", [ID[2], "Jade Kim"], { value: p, payee: a(a2) });
-const r1 = await ok(c0, "claim in tournament 2 after the deadline (last reading)", "claim", [eid], { payee: a(a1) });
-check((await t(2, (y) => y.status !== "OPEN")).status === "VOID", "no final standings by the deadline: VOID");
+if (left > 0) { console.log(`waiting ${Math.ceil(left / 60)} min for the league deadline…`); await sleep(left); }
+await fails("no sponsorship after the start", c0, "sponsor the league after the start", "sponsor", [L], { value: p });
+const r1 = await ok(c0, "claim in the league after the deadline (last reading)", "claim", [eid], { payee: a(a1) });
+check((await t(L, (y) => y.status !== "OPEN")).status === "VOID", "no final standings by the deadline: VOID");
+const s1 = await ok(c0, "give the league sponsorship back", "reclaim", [0], { payee: a(a2) });
 
-const pays = [["prize", 2n * p, a(a1)], ["prize", 4n * p * 3n / 10n, a(a2)], ["prize", 4n * p - 2n * p - 4n * p * 3n / 10n, a(a0)], ["returned", p, a(a1)], ["prize", p, a(a2)], ["refund", p, a(a1)]];
-const txs = [w1, w2, w3, late, w4, r1];
+const half = (9n * p - 9n * p * 50n / 100n) / 2n;
+const pays = [["withdrawn", p, a(a1)], ["prize", 9n * p * 50n / 100n, a(a1)], ["prize", half, a(a2)], ["prize", 9n * p - 9n * p * 50n / 100n - half, a(a0)], ["refund", p, a(a1)], ["sponsor", 3n * p, a(a2)]];
+const txs = [wd, w1, w2, w3, r1, s1];
 for (const [i, [kind, amount, to]] of pays.entries()) {
   const q = await settled("get_payout", [pid + i], (y) => !!y?.kind);
   check(q.kind === kind && BigInt(q.amount) === amount && low(q.to) === low(to), `payout ${pid + i}: ${kind} ${amount} to ${to.slice(0, 8)}`);
 }
 for (const [i, tx] of txs.entries()) await settle(pid + i, tx, fromBlock, i === 0);
 check(BigInt((await read("get_accounting")).unaccounted) === stray, `balance matches what the contract expects to hold (+${stray} from unexecuted or reverted txs)`);
-console.log("contract", address, "tournaments (rapid, blitz, league)", ...ID);
+console.log("contract", address, "tournaments (league, rapid)", L, R);

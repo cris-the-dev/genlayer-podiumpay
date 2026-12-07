@@ -36,7 +36,7 @@
     <header><span>Tournament #0 · chessclub.example</span><span>50 / 30 / 20</span></header>
     <div class="att ok"><b>Registered</b><code>4 players</code><p>Entry fee 0.0001 GEN each, pool 0.0004 GEN.</p></div>
     <div class="att ok"><b>Resolved</b><code>final</code><p>“1 Ana Torres 6/7”</p></div>
-    <div class="att ok"><b>Paid</b><code>by split</code><p>1st 50%, 2nd 30%, 3rd 20%. Unregistered finishers are skipped.</p></div>
+    <div class="att ok"><b>Paid</b><code>by split</code><p>1st 50%, 2nd 30%, 3rd 20%. Unregistered finishers are skipped; tied players share their places' prizes.</p></div>
     <footer><span class="stampmini">Paid</span><a href="#app">Open on-chain →</a></footer>
   </article>
 </div></section>
@@ -53,7 +53,7 @@
     <li><span>1</span><div><b>Open</b><p>The organizer names the tournament, its official results page on an approved host, the entry fee, the prize split (e.g. 50,30,20), when registration closes and a deadline. Validators read the page now: it must not have final standings yet.</p></div></li>
     <li><span>2</span><div><b>Register</b><p>Players register under the name the results page will print and pay exactly the fee. Each registration reads the page first: if the standings are already out, the fee comes straight back.</p></div></li>
     <li><span>3</span><div><b>Resolve</b><p>Anyone asks validators to read the page. Once it shows the final standings they agree on the best-placed registered players, pin the page's hash and quote the winner's line.</p></div></li>
-    <li><span>4</span><div><b>Claim</b><p>Each placed player is paid their share. Fewer finishers than places: the split is scaled over those who finished. No final standings by the deadline, or no registered finisher: every fee goes back.</p></div></li>
+    <li><span>4</span><div><b>Claim</b><p>Each placed player is paid their share; a tie shares the prizes of the places it covers. Fewer finishers than places: the split is scaled over those who finished. No final standings by the deadline, or no registered finisher: every fee and sponsorship goes back.</p></div></li>
   </ol>
 </div></section>
 
@@ -110,6 +110,8 @@
   <div class="faq">
     <details><summary>Who decides the standings?</summary><p>The named results page, read by GenLayer validators. Each one fetches it and lists the registered players in finishing order; a result counts only when they agree on the order and the page's hash, and find the winner's line in their own copy.</p></details>
     <details><summary>What if someone who finished on the podium never registered?</summary><p>They are skipped. Prizes go to the best-placed registered players, in page order.</p></details>
+    <details><summary>What about ties?</summary><p>Players the page ranks equal share the prizes of the places they cover: two tied for 2nd split the 2nd and 3rd prizes equally. Validators must agree on who tied.</p></details>
+    <details><summary>Can I withdraw, or add prize money?</summary><p>Before the start a player can withdraw and get the fee back (unless the page already has final standings). Anyone can sponsor a tournament before the start; sponsorships go to the winners, or back to each sponsor if it ends void.</p></details>
     <details><summary>Can someone register after the results are out?</summary><p>No. Every registration reads the page first; if the final standings are up, the tournament resolves and that fee goes straight back.</p></details>
     <details><summary>What if the page never shows final standings?</summary><p>After the deadline, the first claim reads the page one last time. Still nothing final: the tournament is void and every fee goes back. If the page cannot be read at all, nothing moves until it can.</p></details>
   </div>
@@ -123,7 +125,7 @@
 
 <script type="module">
 import { contract, wireWallet, send, status, gen, toWei, esc, short, $, EXPLORER, payingTx, finalizeTx } from "./gl.js";
-const ADDR = "0x00fE8954b14F07F0AfDeBCCDc5D4F4d5d7C5f9f8";
+const ADDR = "0x4ea33D31CDd598dA2b36a189a4Deb96d10Df3282";
 const db = contract(ADDR);
 const B = BigInt;
 let me = null, items = [], view = { id: null, entries: [], payouts: [], pnext: 0 };
@@ -137,10 +139,10 @@ async function load(openId) {
     for (let s = 0; s !== null; ) { const r = await db.read("get_tournaments", [s, 50]); all.push(...r.items); s = r.next; }
     items = all.reverse();
     const sum = (f) => gen(items.reduce((t, m) => t + B(f(m)), 0n));
-    $("#stats").innerHTML = [[items.length, "Tournaments"], [items.filter((t) => t.status === "RESOLVED").length, "Resolved"], [sum((t) => t.pool), "Entry fees (GEN)"], [sum((t) => t.paid), "Prizes paid (GEN)"]]
+    $("#stats").innerHTML = [[items.length, "Tournaments"], [items.filter((t) => t.status === "RESOLVED").length, "Resolved"], [sum((t) => t.pool), "Pools (GEN)"], [sum((t) => t.paid), "Prizes paid (GEN)"]]
       .map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
     $("#tournaments").innerHTML = items.length ? items.map((t) => `<a class="item" href="#tournament-${t.id}" data-id="${t.id}">
-      <div><b>${esc(t.name)}</b><small>#${t.id} · ${t.status === "RESOLVED" ? "won by " + esc(t.winners[0]) : t.status.toLowerCase()} · ${t.players} players · ${gen(t.pool)} GEN</small></div></a>`).join("")
+      <div><b>${esc(t.name)}</b><small>#${t.id} · ${t.status === "RESOLVED" ? "won by " + esc(t.winners[0].join(" = ")) : t.status.toLowerCase()} · ${t.players} players · ${gen(t.pool)} GEN</small></div></a>`).join("")
       : `<p class="empty">No tournaments yet.</p>`;
     const h = location.hash.match(/^#tournament-(\d+)$/), id = openId ?? (h ? Number(h[1]) : null);
     if (items.length) await open(Number.isInteger(id) && items.some((t) => t.id === id) ? id : items[0].id);
@@ -150,7 +152,7 @@ async function load(openId) {
 }
 async function morePayouts() { const r = await db.read("get_payouts", [view.pnext, 20, true]); view.payouts.push(...r.items); view.pnext = r.next; }
 async function open(id) {
-  view = { id, entries: [], payouts: [], pnext: 0 };
+  view = { id, entries: [], payouts: [], pnext: 0, sponsors: await db.read("get_sponsorships", [id]) };
   for (let s = 0; s !== null; ) { const r = await db.read("get_entries", [id, s, 50]); view.entries.push(...r.items); s = r.next; }
   await morePayouts();
   await show();
@@ -162,12 +164,15 @@ function actions(t, recov, now) {
   if (t.status === "OPEN" && now < t.starts_at)
     out.push(`<form data-form="register" style="display:grid;gap:8px"><p class="hint">Registration closes ${when(t.starts_at)}. Entry fee ${gen(t.fee)} GEN. Use the exact name the results page will print. Validators read the page first: if the standings are already out, your fee comes back.</p>
       <div class="row"><label>Your name on the results page<input name="name" pattern="[A-Za-z0-9][A-Za-z0-9 ._'\\-]{1,39}" required placeholder="Ana Torres"></label><div style="align-self:end"><button>Register and pay ${gen(t.fee)} GEN</button></div></div></form>`);
+  if (t.status === "OPEN" && now < t.starts_at)
+    out.push(`<form data-form="sponsor" class="row" style="align-items:end"><label>Add prize money (GEN): it goes to the winners by the split, or back to you if the tournament ends void<input name="amount" inputmode="decimal" pattern="[0-9]*[.]?[0-9]+" required placeholder="0.001"></label><div><button>Sponsor</button></div></form>`);
   if (t.status === "OPEN" && now < t.resolve_by) out.push(`<form data-form="check" class="row" style="align-items:end">${row("Ask validators to read the results page now. It resolves the tournament only if the page shows the final standings.", `<button class="ghost">Read the page</button>`)}</form>`);
   if (B(recov) > 0n) out.push(`<form data-form="recover" class="row" style="align-items:end"><label>Recover ${gen(recov)} GEN from a failed transfer, to<input name="to" pattern="0x[0-9a-fA-F]{40}" value="${esc(me)}" required></label><div><button>Recover</button></div></form>`);
   return out.length ? `<div style="display:grid;gap:16px;margin-top:20px">${out.join("")}</div>` : "";
 }
 
 // What an entry can be paid now: "prize", "refund", "last" (read once more after the deadline) or "".
+const withdrawable = (t, e, now) => t.status === "OPEN" && e.status === "HELD" && now < t.starts_at && !!me && e.player.toLowerCase() === me.toLowerCase();
 const claimable = (t, e, now) => e.status !== "HELD" ? "" : t.status === "VOID" ? "refund" : t.status === "RESOLVED" ? (B(e.prize) > 0n ? "prize" : "") : now >= t.resolve_by ? "last" : "";
 
 function entries(t, now) {
@@ -175,13 +180,20 @@ function entries(t, now) {
   const label = { prize: "Pay prize", refund: "Refund", last: "Read once more, then pay" };
   const rows = [...view.entries].sort((a, b) => (a.place || 99) - (b.place || 99));
   return `<div class="tbl"><table><tbody>${rows.map((e) => { const c = claimable(t, e, now);
-    return `<tr><td class="place">${e.place ? e.place : "–"}</td><td>${esc(e.name)} · ${addr(e.player)}${B(e.prize) > 0n ? ` · prize ${gen(e.prize)} GEN` : ""}</td><td class="r">${e.status === "PAID" ? `paid ${gen(e.payout)} GEN` : me && c ? `<button class="ghost" data-act="claim" data-arg="${e.id}">${label[c]}</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
+    return `<tr><td class="place">${e.place ? e.place : "–"}</td><td>${esc(e.name)} · ${addr(e.player)}${B(e.prize) > 0n ? ` · prize ${gen(e.prize)} GEN` : ""}</td><td class="r">${e.status === "WITHDRAWN" ? "withdrawn" : e.status === "PAID" ? `paid ${gen(e.payout)} GEN` : withdrawable(t, e, now) ? `<button class="ghost" data-act="withdraw" data-arg="${e.id}">Withdraw</button>` : me && c ? `<button class="ghost" data-act="claim" data-arg="${e.id}">${label[c]}</button>` : ""}</td></tr>`; }).join("")}</tbody></table></div>`;
+}
+
+// Sponsorships: a reclaim button only once VOID and not yet given back.
+function sponsors(t) {
+  if (!view.sponsors.length) return "";
+  return `<h3>Sponsors</h3><div class="tbl"><table><tbody>${view.sponsors.map((x) => `<tr><td>${addr(x.sponsor)}</td><td>${gen(x.amount)} GEN</td><td class="r">${x.status === "PAID" ? "given back" : me && t.status === "VOID" ? `<button class="ghost" data-act="reclaim" data-arg="${x.id}">Give back</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
 function ruling(t) {
   if (t.status === "OPEN") return t.reason ? `<div class="notice"><b>Last reading: not final yet</b>${esc(t.reason)}</div>` : "";
   if (!t.winners.length) return `<div class="notice"><b>Void</b>${t.page_hash ? "No registered player finished in the standings" : "No final standings on the page by the deadline"}: every fee goes back.</div>`;
-  const pod = t.winners.slice(0, 3).map((w, i) => `<div class="p${i + 1}">${esc(w)}<small>${["1st", "2nd", "3rd"][i]}</small></div>`).join("");
+  let place = 1;
+  const pod = t.winners.slice(0, 3).map((g, i) => { const p = place; place += g.length; return `<div class="p${i + 1}">${g.map(esc).join("<br>")}<small>${g.length > 1 ? "tied " : ""}${["1st", "2nd", "3rd"][p - 1] ?? p + "th"}</small></div>`; }).join("");
   return `<div class="podium">${pod}</div><div class="quoted"><small>Consensus: final standings · page <span class="mono">${esc(t.page_hash.slice(0, 12))}…</span></small>“${esc(t.quote)}”</div>`;
 }
 
@@ -193,7 +205,7 @@ async function show() {
   el.innerHTML = `<div class="dhead"><div><small>Tournament #${t.id} · opened ${when(t.at)} by ${addr(t.organizer)}</small><h2>${esc(t.name)} <span class="tag ${cls[t.status]}">${t.status.toLowerCase()}</span></h2>
     <p>Standings from <a href="${esc(t.url)}" rel="noopener nofollow">this page ↗</a> on ${esc(t.source_name || t.source)}</p></div></div>
     <div class="mini">
-      <div><span>Pool</span><b>${gen(t.pool)} GEN · ${t.players}</b></div>
+      <div><span>Pool</span><b>${gen(t.pool)} GEN · ${t.players}${B(t.sponsored) > 0n ? ` · ${gen(t.sponsored)} sponsored` : ""}</b></div>
       <div><span>Split</span><b>${esc(t.split.replaceAll(",", " / "))}</b></div>
       <div><span>Registration closes</span><b>${when(t.starts_at)}</b></div>
       <div><span>Results deadline</span><b>${when(t.resolve_by)}</b></div>
@@ -202,6 +214,7 @@ async function show() {
     <h3>Players</h3>
     <p class="hint">Anyone can pay an entry what it is owed; the money always goes to the player.</p>
     ${entries(t, now)}
+    ${sponsors(t)}
     <h3>Unsettled transfers</h3>
     <p class="hint">A payment is marked delivered or failed from its own transfer result, once the paying transaction is finalized. Anyone can settle.</p>
     ${view.payouts.length ? `<div class="tbl"><table><tbody>${view.payouts.map((p) => `<tr><td class="num mut">#${p.id}</td><td>${esc(p.kind)}, ${gen(p.amount)} GEN to ${addr(p.to)}</td><td class="r">${me ? `<button class="ghost" data-act="settle_payout" data-arg="${p.id}">Settle</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
@@ -229,6 +242,14 @@ $("#detail").addEventListener("click", async (ev) => {
   const fn = ev.target.dataset?.act;
   if (fn === "more-payouts") { await morePayouts(); return show(); }
   if (fn === "settle_payout") return settle(Number(ev.target.dataset.arg));
+  if (fn === "withdraw") {
+    const id = Number(ev.target.dataset.arg);
+    if (await send(db, `Withdraw entry #${id}`, "withdraw", [id], 0n, async () => (await db.read("get_entry", [id])).status !== "HELD" || (await db.read("get_tournament", [view.id])).status !== "OPEN", me)) load(view.id);
+  }
+  if (fn === "reclaim") {
+    const x = view.sponsors.find((s) => s.id === Number(ev.target.dataset.arg));
+    if (await send(db, `Give back sponsorship #${x.id}`, "reclaim", [x.id], 0n, async () => (await db.read("get_sponsorships", [view.id])).find((s) => s.id === x.id).status === "PAID", x.sponsor)) load(view.id);
+  }
   if (fn === "claim") {
     const e = view.entries.find((x) => x.id === Number(ev.target.dataset.arg));
     if (await send(db, `Claim entry #${e.id}`, "claim", [e.id], 0n, async () => (await db.read("get_entry", [e.id])).status === "PAID", e.player)) load(view.id);
@@ -241,6 +262,8 @@ $("#detail").addEventListener("submit", async (ev) => {
     if (fn === "register") {
       // payee: the fee comes straight back if the standings are already out (see gl.js).
       if (await send(db, "Register", "register", [id, f.name.value.trim()], B(t.fee), async () => { const x = await db.read("get_tournament", [id]); return x.status !== "OPEN" || x.players > t.players; }, me)) load(id);
+    } else if (fn === "sponsor") {
+      if (await send(db, "Sponsor", "sponsor", [id], toWei(f.amount.value), async () => B((await db.read("get_tournament", [id])).sponsored) > B(t.sponsored))) load(id);
     } else if (fn === "check") {
       if (await send(db, "Read the page", "check", [id], 0n, async () => true)) load(id);
     } else if (await send(db, "recover", "recover", [f.to.value], 0n, async () => B(await db.read("get_recoverable", [me])) === 0n, f.to.value)) load(id);
@@ -260,6 +283,6 @@ load();
 </script>
 <footer><div class="w">
   <a class="brand" href="#top"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="logo.svg#m"/></svg><span>Podium<em>Pay</em></span></a>
-  <nav><a href="https://github.com/cris-the-dev/genlayer-podiumpay#readme">Docs</a><a href="https://github.com/cris-the-dev/genlayer-podiumpay">GitHub</a><a href="https://explorer-bradbury.genlayer.com/address/0x00fE8954b14F07F0AfDeBCCDc5D4F4d5d7C5f9f8">Contract</a><a href="https://genlayer.com">Built on GenLayer</a></nav>
+  <nav><a href="https://github.com/cris-the-dev/genlayer-podiumpay#readme">Docs</a><a href="https://github.com/cris-the-dev/genlayer-podiumpay">GitHub</a><a href="https://explorer-bradbury.genlayer.com/address/0x4ea33D31CDd598dA2b36a189a4Deb96d10Df3282">Contract</a><a href="https://genlayer.com">Built on GenLayer</a></nav>
 </div></footer>
 </body></html>

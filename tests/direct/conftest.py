@@ -189,7 +189,7 @@ def page(vm, answer="open", order=(), body=None, status=200, quote=None, reason=
     """The results page, and the LLM's answer, for leader and validators."""
     vm.clear_mocks()
     body = body or (FINAL if answer == "final" else OPEN_PAGE)
-    q = quote if quote is not None else (next((l for l in ["1. Ana Torres 6/7", "2. Ben Okafor 5.5/7", "3. Carl Weiss 5/7", "4. Dana Lee 4/7"] if order and order[0] in l), "") if answer == "final" else "")
+    q = quote if quote is not None else (next((l for l in ["1. Ana Torres 6/7", "2. Ben Okafor 5.5/7", "3. Carl Weiss 5/7", "4. Dana Lee 4/7"] if order and (order[0] if isinstance(order[0], str) else order[0][0]) in l), "") if answer == "final" else "")
     vm.mock_web(r"chessclub\.example/rapid", {"status": status, "body": body})
     vm.mock_llm(LLM, json.dumps({"answer": answer, "order": list(order), "quote": q, "reason": reason}))
 

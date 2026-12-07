@@ -18,19 +18,25 @@ straight back. Anyone can ask validators to read the page; they agree on
 
     final  open
 
-and, when final, on the best-placed registered players in finishing order (as
-many as there are prize places; unregistered finishers are skipped), the page's
-SHA-256 (recorded), and the winner's line of the standings, which each of them
-finds in its own copy. The pool goes to those players by the split; when fewer
-registered players finished than there are places, the split is scaled over the
-places filled, and the last place filled takes the rounding remainder.
+and, when final, on the best-placed registered players in finishing order,
+grouped by place: players the page ranks equal share a group (unregistered
+finishers are skipped, groups stop once the prize places are covered), the
+page's SHA-256 (recorded), and the winner's line of the standings, which each
+of them finds in its own copy. The pool (entry fees plus any sponsors' money)
+goes to those players by the split; a tied group shares the prizes of the
+places it occupies equally. When fewer registered players finished than there
+are places, the split is scaled over the places filled, and the last place
+filled takes the rounding remainder.
+
+Sponsors add prize money before the start; it goes to the winners, or back to
+each sponsor if the tournament is VOID. A player can withdraw before the start
+and get the fee back, unless the page already has final standings.
 With no registered player in the standings, or no final standings by the
 deadline (read one last time after it), the tournament is VOID and every fee
 goes back. If that last reading cannot be made, nothing moves.
 
 Limits: a name is whoever registered it first; the organizer seats players by
-those names, and the page is trusted for who finished where. An unbroken tie at
-a prize place reads as not final, so it ends VOID unless the page breaks it.
+those names, and the page is trusted for who finished where and who tied.
 """
 import hashlib
 import html
@@ -54,13 +60,14 @@ MAX_TEXT = 20_000  # characters of the page's text; a longer page is refused, ne
 MAX_QUOTE = 300
 MAX_PLAYERS = 64  # per tournament: every name goes into the validators' prompt
 MAX_PLACES = 10
+MAX_SPONSORS = 20  # per tournament
 DAY = 86_400
 URL_RE = re.compile(r"^https://([a-z0-9.-]+\.[a-z]{2,})(/[^\s#]*)?$")
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._'-]{1,39}$")
 # Tournament: OPEN (registration until starts_at, then waiting for results), RESOLVED, VOID.
 OPEN, RESOLVED, VOID = "OPEN", "RESOLVED", "VOID"
 ANSWERS = ("final", "open")
-HELD, PAID = "HELD", "PAID"
+HELD, PAID, WITHDRAWN = "HELD", "PAID", "WITHDRAWN"
 # Transfer results on Testnet Bradbury: every payout is an external message.
 # When the paying transaction finalizes, the consensus contract runs the value
 # call through this contract's ghost account, in the EVM transaction that emits
@@ -81,8 +88,9 @@ T_MSG_FAILED = (  # messages contract: (tx, msgId) whose value call failed
 GEN_FINALIZED = 7
 GEN_RETURNED = 1  # txExecutionResult: FINISHED_WITH_RETURN
 # The methods that create each payout kind; each sends one transfer. The payout's ref is that
-# method's first argument (entry id for prize and refund, tournament id for returned; 0 for recover).
-PAYING = {"prize": ("claim",), "refund": ("claim",), "returned": ("register",), "recover": ("recover",)}
+# method's first argument (entry id for prize, refund and withdrawn, tournament id for returned,
+# sponsorship id for sponsor; 0 for recover).
+PAYING = {"prize": ("claim",), "refund": ("claim",), "returned": ("register",), "withdrawn": ("withdraw",), "sponsor": ("reclaim",), "recover": ("recover",)}
 TX_RE = re.compile(r"^0x[0-9a-f]{64}$")
 # https only, no user-info or port: the host is exactly what the regex captures.
 HOST_RE = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$")
@@ -104,11 +112,13 @@ class Tournament:
     resolve_by: u256  # no final standings by then: VOID after one last reading
     status: str
     roster: str  # registered names, "\n"-joined, in entry order
-    winners: str  # registered names at the prize places, best first, "\n"-joined
+    winners: str  # registered names at the prize places, best first, one place per line, ties " = "-joined
     quote: str
     reason: str
     page_hash: str  # sha-256 of the page validators resolved on
-    pool: u256
+    pool: u256  # entry fees plus sponsorships
+    sponsored: u256
+    sponsors: u256
     players: u256
     claimed_n: u256  # prizes (or, VOID, any entries) paid
     paid: u256
@@ -122,10 +132,20 @@ class Entry:
     tournament_id: u256
     player: Address
     name: str
-    status: str  # HELD or PAID
-    place: u256  # 1-based prize place once resolved; 0: none
+    status: str  # HELD, PAID or WITHDRAWN
+    place: u256  # 1-based prize place once resolved (a tied group's first place); 0: none
     prize: u256  # what the entry is owed once resolved
     payout: u256
+    at: u256
+
+@allow_storage
+@dataclass
+class Sponsorship:
+    id: u256
+    tournament_id: u256
+    sponsor: Address
+    amount: u256
+    status: str  # HELD (in the pool), PAID (given back, VOID)
     at: u256
 
 @allow_storage
@@ -134,7 +154,7 @@ class Payout:
     to: Address
     amount: u256
     kind: str  # "prize", "refund", "returned", "recover"
-    ref: u256  # entry id for prize and refund, tournament id for returned; 0 for recover
+    ref: u256  # see PAYING
     status: str  # SENT, DELIVERED or FAILED
     sender: Address  # who sent the paying transaction
     at: u256  # its creation time: (sender, at) identifies the paying transaction
@@ -322,11 +342,34 @@ def _split(split: str) -> list:
         raise gl.vm.UserError(f"{ERR_EXPECTED} split must be 1-{MAX_PLACES} whole percents above 0 adding up to 100, e.g. 50,30,20")
     return out
 
-def _prizes(pool: int, split: list, filled: int) -> list:
-    """The pool over the `filled` places by their shares of the split; the last takes the remainder."""
-    w = split[:filled]
-    out = [pool * x // sum(w) for x in w]
-    out[-1] += pool - sum(out)
+def _prizes(pool: int, split: list, groups: list) -> list:
+    """Per group, per player: the pool over the places filled by their shares of the split (the
+    last place filled takes the remainder); a tied group shares its places' prizes equally."""
+    w = split[: min(sum(len(g) for g in groups), len(split))]
+    per = [pool * x // sum(w) for x in w]
+    per[-1] += pool - sum(per)
+    out, i = [], 0
+    for g in groups:
+        share, i = sum(per[i : i + len(g)]), i + len(g)
+        each = [share // len(g)] * len(g)
+        each[-1] += share - sum(each)
+        out.append(each)
+    return out
+
+def _groups(order, names: list, places: int, flat: str):
+    """The model's order as tie groups, each sorted; or None if it is not a valid reading of `flat`."""
+    if not isinstance(order, list):
+        return None
+    g = [[str(x)] if isinstance(x, str) else x for x in order]
+    if any(not isinstance(x, list) or not x or not all(isinstance(n, str) for n in x) for x in g):
+        return None
+    out = [sorted((str(n) for n in x), key=_norm) for x in g]
+    seen = [n for x in out for n in x]
+    if len(set(seen)) != len(seen) or any(n not in names or _norm(n) not in flat for n in seen):
+        return None
+    # Groups stop once the prize places are covered.
+    if out and sum(len(x) for x in out[:-1]) >= places:
+        return None
     return out
 
 def _read(p: dict) -> dict:
@@ -361,23 +404,25 @@ places that the page does not break, or nothing about it. Whether the standings 
 only on the page, never on the list of registered players: answer "final" even when that list is
 empty or none of them appear in the standings.
 For "final", put in "order" the registered players that appear in the standings, best finisher
-first, at most {p["places"]}, each exactly as written in the list above; skip anyone not in the
-list, so "order" is [] when none of them appear. Copy into "quote" the page's line of the standings
-that names the first of them, exactly as written (at most {MAX_QUOTE} characters), or "" when
-"order" is []. For "open", "order" is [] and "quote" is "".
+first, as groups: one group per place, holding the players the page ranks equal there (a tie the
+page does not break), each name exactly as written in the list above. Skip anyone not in the
+list, so "order" is [] when none of them appear. Stop once the groups hold {p["places"]} players or
+more. Copy into "quote" the page's line of the standings that names a player of the first group,
+exactly as written (at most {MAX_QUOTE} characters), or "" when "order" is [].
+For "open", "order" is [] and "quote" is "".
 Put in "reason" one short sentence saying why.
 
-Respond with ONLY JSON: {{"answer": "final" | "open", "order": ["…"], "quote": "…", "reason": "…"}}"""
+Respond with ONLY JSON: {{"answer": "final" | "open", "order": [["…"], ["…", "…"]], "quote": "…", "reason": "…"}}"""
     out = gl.nondet.exec_prompt(prompt, response_format="json")
     if not isinstance(out, dict) or out.get("answer") not in ANSWERS or not isinstance(out.get("order", []), list) or not isinstance(out.get("quote", ""), str) or not isinstance(out.get("reason", ""), str):
         raise gl.vm.UserError(f"{ERR_LLM} expected answer final or open")
     final = out["answer"] == "final"
-    order = [str(x) for x in out.get("order", [])] if final else []
-    quote = " ".join(out.get("quote", "").split())[:MAX_QUOTE] if final and order else ""
     flat = _norm(page)
-    if len(order) > p["places"] or len(set(order)) != len(order) or any(n not in p["names"] or _norm(n) not in flat for n in order):
+    order = _groups(out.get("order", []), p["names"], p["places"], flat) if final else []
+    if order is None:
         raise gl.vm.UserError(f"{ERR_LLM} the order names someone not registered or not on the page")
-    if order and (len(quote) < 8 or _norm(quote) not in flat or _norm(order[0]) not in _norm(quote)):
+    quote = " ".join(out.get("quote", "").split())[:MAX_QUOTE] if order else ""
+    if order and (len(quote) < 8 or _norm(quote) not in flat or not any(_norm(n) in _norm(quote) for n in order[0])):
         raise gl.vm.UserError(f"{ERR_LLM} the quote is not the winner's line on the page")
     return {"answer": out["answer"], "order": order, "quote": quote, "reason": " ".join(out.get("reason", "").split())[:200],
             "hash": hashlib.sha256(body).hexdigest() if final else "", "page": flat}
@@ -404,7 +449,7 @@ def _consensus(p: dict) -> dict:
             return False
         if not t["order"]:
             return t["quote"] == ""
-        return len(t["quote"]) >= 8 and _norm(t["quote"]) in mine["page"] and _norm(t["order"][0]) in _norm(t["quote"])
+        return len(t["quote"]) >= 8 and _norm(t["quote"]) in mine["page"] and any(_norm(n) in _norm(t["quote"]) for n in t["order"][0])
 
     return gl.vm.run_nondet(leader_fn, validator_fn)
 
@@ -414,6 +459,7 @@ class PodiumPay(gl.contract.Contract):
     source_hosts: DynArray[str]
     tournaments: DynArray[Tournament]
     entries: DynArray[Entry]
+    sponsorships: DynArray[Sponsorship]
     names: TreeMap[str, u256]  # "tournament id:normalized name" -> entry id
     payouts: DynArray[Payout]
     payout_keys: TreeMap[str, u256]  # "sender:at" -> payout id, one per transaction
@@ -468,7 +514,7 @@ class PodiumPay(gl.contract.Contract):
             raise gl.vm.UserError(f"{ERR_EXPECTED} the page already has final standings")
         self.tournaments.append(Tournament(id=u256(tid), organizer=gl.message.sender_address, name=name, url=url, source=source, fee=u256(fee), split=split,
                                            starts_at=u256(starts_at), resolve_by=u256(resolve_by), status=OPEN, roster="", winners="", quote="", reason=r["reason"],
-                                           page_hash="", pool=u256(0), players=u256(0), claimed_n=u256(0), paid=u256(0), resolved_at=u256(0), at=u256(now)))
+                                           page_hash="", pool=u256(0), sponsored=u256(0), sponsors=u256(0), players=u256(0), claimed_n=u256(0), paid=u256(0), resolved_at=u256(0), at=u256(now)))
         return tid
 
     @gl.public.write.payable
@@ -506,6 +552,64 @@ class PodiumPay(gl.contract.Contract):
         return eid
 
     @gl.public.write
+    def withdraw(self, entry_id: int) -> int:
+        """The player takes the fee back before the start. Validators read the page first: if it
+        already has final standings, the tournament resolves instead and nothing is withdrawn (0)."""
+        e = self._e(entry_id)
+        t = self.tournaments[int(e.tournament_id)]
+        if gl.message.sender_address != e.player:
+            raise gl.vm.UserError(f"{ERR_EXPECTED} only the player withdraws")
+        if t.status != OPEN or e.status != HELD:
+            raise gl.vm.UserError(f"{ERR_EXPECTED} tournament is {t.status}, entry is {e.status}")
+        if _now() >= int(t.starts_at):
+            raise gl.vm.UserError(f"{ERR_EXPECTED} registration closed {_when(int(t.starts_at))}")
+        self._decide(t, _consensus(self._q(t)))
+        if t.status != OPEN:
+            return 0
+        amount = int(t.fee)
+        self._pay(e.player, amount, "withdrawn", entry_id)  # pays first: nothing changes if it cannot be sent
+        e.status, e.payout = WITHDRAWN, u256(amount)
+        del self.names[f"{int(t.id)}:{_norm(e.name)}"]
+        t.roster = "\n".join(n for n in t.roster.split("\n") if n != e.name)
+        t.pool, t.players = u256(int(t.pool) - amount), u256(int(t.players) - 1)
+        return amount
+
+    @gl.public.write.payable
+    def sponsor(self, tournament_id: int) -> int:
+        """Add prize money before the start. It goes to the winners by the split, or back to
+        the sponsor (reclaim) if the tournament ends VOID. Returns the sponsorship id."""
+        t = self._t(tournament_id)
+        amount = int(gl.message.value)
+        if t.status != OPEN or _now() >= int(t.starts_at):
+            raise gl.vm.UserError(f"{ERR_EXPECTED} sponsorship closes at the start of an open tournament")
+        if amount <= 0:
+            raise gl.vm.UserError(f"{ERR_EXPECTED} send the amount to add to the pool")
+        sid = len(self.sponsorships)
+        if int(t.sponsors) >= MAX_SPONSORS:
+            raise gl.vm.UserError(f"{ERR_EXPECTED} at most {MAX_SPONSORS} sponsorships per tournament")
+        self.sponsorships.append(Sponsorship(id=u256(sid), tournament_id=u256(tournament_id), sponsor=gl.message.sender_address,
+                                             amount=u256(amount), status=HELD, at=u256(_now())))
+        self.expected_balance = _add(self.expected_balance, amount)
+        t.pool, t.sponsored, t.sponsors = _add(t.pool, amount), _add(t.sponsored, amount), _add(t.sponsors, 1)
+        return sid
+
+    @gl.public.write
+    def reclaim(self, sponsorship_id: int) -> int:
+        """Anyone gives a sponsorship back to its sponsor once the tournament is VOID."""
+        if sponsorship_id < 0 or sponsorship_id >= len(self.sponsorships):
+            raise gl.vm.UserError(f"{ERR_EXPECTED} sponsorship not found")
+        x = self.sponsorships[sponsorship_id]
+        t = self.tournaments[int(x.tournament_id)]
+        if t.status != VOID:
+            raise gl.vm.UserError(f"{ERR_EXPECTED} only a VOID tournament gives sponsorships back; it is {t.status}")
+        if x.status != HELD:
+            raise gl.vm.UserError(f"{ERR_EXPECTED} sponsorship already given back")
+        self._pay(x.sponsor, int(x.amount), "sponsor", sponsorship_id)
+        x.status = PAID
+        t.paid = _add(t.paid, x.amount)
+        return int(x.amount)
+
+    @gl.public.write
     def check(self, tournament_id: int) -> str:
         """Anyone asks validators to read the results page before the deadline. Returns the answer."""
         t = self._t(tournament_id)
@@ -525,7 +629,7 @@ class PodiumPay(gl.contract.Contract):
         e = self._e(entry_id)
         t = self.tournaments[int(e.tournament_id)]
         if e.status != HELD:
-            raise gl.vm.UserError(f"{ERR_EXPECTED} entry already paid")
+            raise gl.vm.UserError(f"{ERR_EXPECTED} entry already {'withdrawn' if e.status == WITHDRAWN else 'paid'}")
         if t.status == OPEN:
             if _now() < int(t.resolve_by):
                 raise gl.vm.UserError(f"{ERR_EXPECTED} no final standings yet; the deadline is {_when(int(t.resolve_by))}")
@@ -556,11 +660,13 @@ class PodiumPay(gl.contract.Contract):
             t.status = VOID
             Resolved(t.id, outcome="void").emit()
             return
-        tid = int(t.id)
-        for place, (n, amount) in enumerate(zip(r["order"], _prizes(int(t.pool), _split(t.split), len(r["order"]))), 1):
-            e = self.entries[int(self.names[f"{tid}:{_norm(n)}"])]
-            e.place, e.prize = u256(place), u256(amount)
-        t.winners, t.status = "\n".join(r["order"]), RESOLVED
+        tid, place = int(t.id), 1
+        for group, amounts in zip(r["order"], _prizes(int(t.pool), _split(t.split), r["order"])):
+            for n, amount in zip(group, amounts):
+                e = self.entries[int(self.names[f"{tid}:{_norm(n)}"])]
+                e.place, e.prize = u256(place), u256(amount)
+            place += len(group)
+        t.winners, t.status = "\n".join(" = ".join(g) for g in r["order"]), RESOLVED
         Resolved(t.id, outcome="final").emit()
 
 
@@ -634,8 +740,8 @@ class PodiumPay(gl.contract.Contract):
         t = self._t(tournament_id)
         return {
             "id": int(t.id), "organizer": t.organizer.as_hex, "name": t.name, "url": t.url, "source": t.source, "source_name": self.sources.get(t.source, ""),
-            "fee": int(t.fee), "split": t.split, "starts_at": int(t.starts_at), "resolve_by": int(t.resolve_by), "status": t.status,
-            "winners": t.winners.split("\n") if t.winners else [], "quote": t.quote, "reason": t.reason, "page_hash": t.page_hash, "pool": int(t.pool),
+            "fee": int(t.fee), "split": t.split, "sponsored": int(t.sponsored), "starts_at": int(t.starts_at), "resolve_by": int(t.resolve_by), "status": t.status,
+            "winners": [g.split(" = ") for g in t.winners.split("\n")] if t.winners else [], "quote": t.quote, "reason": t.reason, "page_hash": t.page_hash, "pool": int(t.pool),
             "players": int(t.players), "claimed_n": int(t.claimed_n), "paid": int(t.paid), "resolved_at": int(t.resolved_at), "at": int(t.at),
         }
 
@@ -661,6 +767,12 @@ class PodiumPay(gl.contract.Contract):
                 out.append(self.get_entry(i))
             i += 1
         return {"total": total, "items": out, "next": i if i < total else None}
+
+    @gl.public.view
+    def get_sponsorships(self, tournament_id: int) -> list:
+        # ponytail: scans every sponsorship; index per tournament if there are thousands
+        return [{"id": int(x.id), "sponsor": x.sponsor.as_hex, "amount": int(x.amount), "status": x.status, "at": int(x.at)}
+                for x in self.sponsorships if int(x.tournament_id) == tournament_id]
 
     @gl.public.view
     def get_sources(self) -> dict:

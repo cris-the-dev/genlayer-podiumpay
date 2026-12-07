@@ -83,7 +83,7 @@ def test_prizes_follow_the_split(cup, direct_vm, direct_alice, direct_bob, direc
     assert check(direct_vm, cup) == "open" and cup.get_tournament(0)["status"] == "OPEN"
     assert check(direct_vm, cup, "final", ["Ana Torres", "Ben Okafor", "Carl Weiss"]) == "final"
     t = cup.get_tournament(0)
-    assert (t["status"], t["winners"], t["quote"], t["page_hash"]) == ("RESOLVED", ["Ana Torres", "Ben Okafor", "Carl Weiss"], "1. Ana Torres 6/7", hashlib.sha256(FINAL.encode()).hexdigest())
+    assert (t["status"], t["winners"], t["quote"], t["page_hash"]) == ("RESOLVED", [["Ana Torres"], ["Ben Okafor"], ["Carl Weiss"]], "1. Ana Torres 6/7", hashlib.sha256(FINAL.encode()).hexdigest())
     with direct_vm.expect_revert("is RESOLVED"):
         check(direct_vm, cup)
     with direct_vm.expect_revert("outside the prize places"):
